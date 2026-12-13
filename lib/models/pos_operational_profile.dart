@@ -47,8 +47,6 @@ class PaymentMethodSummary {
     required this.id,
     required this.name,
     required this.active,
-    required this.isCashCount,
-    required this.splitTransactions,
     required this.sequence,
     this.type,
     this.paymentMethodType,
@@ -57,8 +55,6 @@ class PaymentMethodSummary {
   final int id;
   final String name;
   final bool active;
-  final bool isCashCount;
-  final bool splitTransactions;
   final int sequence;
   final String? type;
   final String? paymentMethodType;

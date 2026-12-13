@@ -28,7 +28,7 @@ class SyntheticOdooHttpClient extends http.BaseClient {
       throw http.ClientException('Synthetic transport is offline.');
     }
     if (request.method == 'GET' && request.url.path == '/web/version') {
-      return _response(request, {'version': 'saas~19.4+e-synthetic'});
+      return _response(request, {'version': 'saas~20.1+e-synthetic'});
     }
     if (request.method != 'POST' || !request.url.path.startsWith('/json/2/')) {
       return _response(
@@ -155,7 +155,6 @@ class SyntheticOdooHttpClient extends http.BaseClient {
           'user_id': [101, 'Operadora Sintética QA'],
           'currency_id': [601, 'BRL'],
           'payment_method_ids': [801, 802],
-          'rescue': false,
           'start_at': '2026-08-11 08:00:00',
           'stop_at': false,
         }
@@ -167,8 +166,6 @@ class SyntheticOdooHttpClient extends http.BaseClient {
           'id': 801,
           'name': 'Dinheiro QA',
           'active': true,
-          'is_cash_count': true,
-          'split_transactions': false,
           'sequence': 1,
           'type': 'cash',
           'payment_method_type': 'none',
@@ -177,8 +174,6 @@ class SyntheticOdooHttpClient extends http.BaseClient {
           'id': 802,
           'name': 'Cartão QA',
           'active': true,
-          'is_cash_count': false,
-          'split_transactions': false,
           'sequence': 2,
           'type': 'bank',
           'payment_method_type': 'none',

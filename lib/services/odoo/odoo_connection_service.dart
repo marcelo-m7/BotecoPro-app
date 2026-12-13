@@ -17,6 +17,12 @@ class OdooConnectionService {
     required String expectedUsername,
   }) async {
     final version = await client.getVersion();
+    if (!RegExp(r'^(?:saas~)?20(?:\.|$)').hasMatch(version)) {
+      throw const OdooException(
+        kind: OdooErrorKind.invalidConfiguration,
+        message: 'Esta versão do Boteco Pro requer Odoo 20.x.',
+      );
+    }
     final context = await client.call('res.users', 'context_get');
     final uid = odooInt(context is Map ? context['uid'] : null);
     if (uid == null) {

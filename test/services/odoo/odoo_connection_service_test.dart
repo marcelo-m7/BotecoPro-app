@@ -20,7 +20,7 @@ class _AccessProbeClient extends OdooClient {
   final OdooException failure;
 
   @override
-  Future<String> getVersion() async => 'saas~19.4+e';
+  Future<String> getVersion() async => 'saas~20.1+e';
 
   @override
   Future<dynamic> call(

@@ -83,7 +83,7 @@ final _synchronizedAt = DateTime.utc(2026, 8, 10);
 SyncSnapshot _snapshot() => SyncSnapshot(
       context: _context,
       synchronizedAt: _synchronizedAt,
-      odooVersion: 'saas~19.4+e',
+      odooVersion: 'saas~20.1+e',
       company: const Company(id: 1, name: 'Empresa'),
       posConfig: const PosConfig(
         id: 3,
@@ -125,8 +125,6 @@ SyncSnapshot _snapshot() => SyncSnapshot(
             id: 21,
             name: 'Dinheiro',
             active: true,
-            isCashCount: true,
-            splitTransactions: false,
             sequence: 1,
             type: 'cash',
             paymentMethodType: 'none',
