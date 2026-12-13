@@ -81,6 +81,29 @@ void main() {
     expect(count, 2);
   });
 
+  test('rejects invalid legacy configuration before any network call', () async {
+    final fake = _FakeClient((_) async {
+      fail('Invalid persisted origin must not reach transport');
+    });
+    final client = OdooClient(
+      connection: const ConnectionConfig(
+        baseUrl: 'http://example.com',
+        username: 'operator',
+      ),
+      apiKey: 'unit-test-placeholder',
+      httpClient: fake,
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.call('res.users', 'context_get'),
+      throwsA(isA<OdooException>().having(
+        (error) => error.kind,
+        'kind',
+        OdooErrorKind.invalidConfiguration,
+      )),
+    );
+  });
+
   test('isolates local operational data by optional Odoo database', () {
     final withoutDatabase = ConnectionConfig.fromInput(
       baseUrl: 'https://odoo.example.com/',

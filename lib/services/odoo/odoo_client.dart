@@ -112,6 +112,23 @@ class OdooClient {
     Map<String, String> headers = const {},
     String? body,
   }) async {
+    // Persisted/legacy ConnectionConfig instances may bypass fromInput.
+    try {
+      final validated = ConnectionConfig.fromInput(
+        baseUrl: connection.baseUrl,
+        username: connection.username,
+        database: connection.database,
+      );
+      if (validated.baseUrl != connection.baseUrl ||
+          uri.origin != Uri.parse(validated.baseUrl).origin) {
+        throw const FormatException('Invalid origin');
+      }
+    } on FormatException {
+      throw const OdooException(
+        kind: OdooErrorKind.invalidConfiguration,
+        message: 'Configure novamente a origem HTTPS do Odoo.',
+      );
+    }
     final request = http.Request(method, uri)
       ..followRedirects = false
       ..headers.addAll(headers);
