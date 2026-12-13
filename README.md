@@ -18,7 +18,7 @@ ODOO_ONLINE_USERNAME=
 ODOO_ONLINE_API_KEY=
 ```
 
-The app stores only the API key in `flutter_secure_storage`. The URL, username,
+The app stores the API key and isolated rehearsal submission records in `flutter_secure_storage`. The URL, username,
 optional database and selected Odoo records are non-secret metadata. Do not
 commit or print the API key.
 
@@ -48,7 +48,7 @@ OdooClient → HTTPS/JSON-2 → Odoo Online
   non-closed sessions and payment-method metadata; this grants no write
   authority.
 - `services/storage/` separates credentials, synchronized snapshots and the
-  local draft cart. Only the API key uses secure storage.
+  local draft cart and the gated pending submission/receipt slot. Credentials and unresolved submissions use secure storage.
 - `providers/` separates session/context, synchronized catalog state and the
   local cart.
 - `pages/` and `widgets/` contain presentation only.
@@ -110,3 +110,7 @@ has been entered. It performs read-only calls for version, identity, companies,
 POS configurations, currency, pricelist, non-closed sessions, payment-method
 metadata, categories, Restaurant context and products. Normal tests use
 sanitized fakes and never require a real credential.
+
+## Controlled draft recovery (rehearsal only)
+
+The disabled-by-default draft transport is not connected to the app runtime or UI. A new submission stores its exact v1 payload and independently verified expected currency in the existing scoped secure-storage slot before creating an order. An existing slot blocks any new create, including the same payload. Recovery calls only `boteco_reconcile_draft`, never the create endpoint. A matched response must verify original order/line identity and persisted currency before local confirmation is saved. An already-confirmed receipt is historical local evidence, not a current remote assertion. Changed/closed or unresolved outcomes retain the pending slot and require an operator resolution policy before any new create. Legacy envelopes without expected currency are preserved and blocked; do not silently migrate them using current currency or discard them. No production proxy, fiscal writes, or operator UI activation is implied.
