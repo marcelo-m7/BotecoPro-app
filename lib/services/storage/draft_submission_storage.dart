@@ -8,7 +8,8 @@ import '../../models/sync_snapshot.dart';
 
 /// One unresolved submission per authenticated operational context.
 /// Pending requests survive ordinary restarts and must not be erased by cart
-/// clearing or logout. No sender uses this store yet. Secure-storage readback
+/// clearing or logout. The gated rehearsal sender is not wired into the UI.
+/// Secure-storage readback
 /// is not a guarantee of persistence through power loss or platform failure.
 class DraftSubmissionStorage {
   const DraftSubmissionStorage({
