@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../models/draft_submission.dart';
+import '../../models/draft_receipt.dart';
 import '../../models/sync_snapshot.dart';
 
 /// One unresolved submission per authenticated operational context.
@@ -54,9 +55,24 @@ class DraftSubmissionStorage {
         );
       });
 
-  // No public discard method until a verified server receipt and explicit
-  // resolution policy exist. Serialize within this isolate; multi-process
-  // coordination and native crash recovery require separate device tests.
+  /// Only resolves the exact pending request associated with a verified receipt.
+  /// The caller must persist/display the receipt before calling this method;
+  /// no UI or sender calls it yet. A stale receipt cannot clear a newer request.
+  Future<void> resolveConfirmed(DraftReceipt receipt) => _serialized(() async {
+        final submission = receipt.submission;
+        final key = _key(submission.context);
+        final current = await storage.read(key: key);
+        if (current != submission.encodedPayload) {
+          throw StateError('Receipt does not match the unresolved draft');
+        }
+        await storage.delete(key: key);
+        if (await storage.read(key: key) != null) {
+          throw StateError('Draft submission resolution failed');
+        }
+      });
+
+  // Serialize within this isolate; multi-process coordination and native
+  // crash recovery require separate device tests.
   Future<T> _serialized<T>(Future<T> Function() operation) {
     final result = _tail.then((_) => operation());
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
