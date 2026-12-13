@@ -18,7 +18,7 @@ void main() {
   ].every((value) => value != null && value.trim().isNotEmpty);
 
   test(
-    'read-only Odoo Online smoke test',
+    'read-only Odoo 20 POS smoke test',
     () async {
       final connection = ConnectionConfig.fromInput(
         baseUrl: environment[_urlKey]!,
@@ -33,7 +33,11 @@ void main() {
       final diagnostic = await runtime.connection.testConnection(
         expectedUsername: connection.username,
       );
-      expect(diagnostic.odooVersion, isNotEmpty);
+      expect(
+        RegExp(r'^(?:saas~)?20(?:\.|$)').hasMatch(diagnostic.odooVersion),
+        isTrue,
+        reason: 'The opt-in POS compatibility test targets Odoo 20.x.',
+      );
       expect(
         diagnostic.identity.login.toLowerCase() ==
             connection.username.toLowerCase(),
