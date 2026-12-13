@@ -49,40 +49,54 @@ void main() {
   test('restores exact payload using a new storage service instance', () async {
     const store = DraftSubmissionStorage();
     final first = pending();
-    await store.savePending(first);
-    await store.savePending(first);
+    await store.savePending(first, expectedCurrencyId: 9);
+    await expectLater(store.savePending(first, expectedCurrencyId: 9), throwsStateError);
     final restored = await const DraftSubmissionStorage().readPending(scope);
-    expect(restored?.encodedPayload, first.encodedPayload);
+    expect(restored?.submission.encodedPayload, first.encodedPayload);
+    expect(restored?.expectedCurrencyId, 9);
     expect(await store.readPending(otherScope), isNull);
   });
 
   test('refuses changed payload and preserves first unresolved request', () async {
     const store = DraftSubmissionStorage();
     final first = pending();
-    await store.savePending(first);
-    await expectLater(store.savePending(pending(quantity: 2)), throwsStateError);
-    expect((await store.readPending(scope))?.encodedPayload, first.encodedPayload);
-    await store.savePending(pending(context: otherScope));
-    expect((await store.readPending(otherScope))?.encodedPayload,
+    await store.savePending(first, expectedCurrencyId: 9);
+    await expectLater(store.savePending(pending(quantity: 2), expectedCurrencyId: 9), throwsStateError);
+    expect((await store.readPending(scope))?.submission.encodedPayload, first.encodedPayload);
+    await store.savePending(pending(context: otherScope), expectedCurrencyId: 9);
+    expect((await store.readPending(otherScope))?.submission.encodedPayload,
         pending(context: otherScope).encodedPayload);
   });
 
   test('serializes competing writes instead of replacing the first request', () async {
     const a = DraftSubmissionStorage();
     const b = DraftSubmissionStorage();
-    final first = a.savePending(pending());
-    final second = b.savePending(pending(quantity: 2));
+    final first = a.savePending(pending(), expectedCurrencyId: 9);
+    final second = b.savePending(pending(quantity: 2), expectedCurrencyId: 9);
     await Future.wait<void>([
       first,
       expectLater(second, throwsStateError),
     ]);
-    expect((await a.readPending(scope))?.encodedPayload, pending().encodedPayload);
+    expect((await a.readPending(scope))?.submission.encodedPayload, pending().encodedPayload);
+  });
+
+  test('legacy pending slot is preserved and cannot be overwritten', () async {
+    const store = DraftSubmissionStorage();
+    final key = 'odoo.pending_draft.v1.${base64Url.encode(utf8.encode(jsonEncode([
+      scope.instanceKey, scope.userId, scope.companyId, scope.posConfigId,
+    ])))}';
+    const secure = FlutterSecureStorage();
+    final legacy = pending().encodedPayload;
+    await secure.write(key: key, value: legacy);
+    await expectLater(store.readPending(scope), throwsFormatException);
+    await expectLater(store.savePending(pending(), expectedCurrencyId: 9), throwsStateError);
+    expect(await secure.read(key: key), legacy);
   });
 
   test('only an exact verified receipt resolves the stored request', () async {
     const store = DraftSubmissionStorage();
     final first = pending();
-    await store.savePending(first);
+    await store.savePending(first, expectedCurrencyId: 9);
     final receipt = DraftReceipt.verify(
       response: {
         'version': 1, 'order_id': 12,
@@ -95,19 +109,26 @@ void main() {
       submission: first,
       expectedCurrencyId: 9,
     );
+    final foreignCurrency = DraftReceipt.verify(
+      response: {...receipt.toJson(), 'currency_id': 10},
+      submission: first,
+      expectedCurrencyId: 10,
+    );
+    await expectLater(store.resolveConfirmed(foreignCurrency), throwsStateError);
+    expect((await store.readPending(scope))?.expectedCurrencyId, 9);
     await store.resolveConfirmed(receipt);
     expect(await store.readPending(scope), isNull);
     final restored = await const DraftSubmissionStorage().readConfirmed(scope);
     expect(restored?.orderId, 12);
     expect(restored?.submission.encodedPayload, first.encodedPayload);
-    await expectLater(store.savePending(pending(quantity: 2)), throwsStateError);
+    await expectLater(store.savePending(pending(quantity: 2), expectedCurrencyId: 9), throwsStateError);
     await store.acknowledgeConfirmed(restored!);
     expect(await store.readConfirmed(scope), isNull);
     final next = pending(quantity: 2);
-    await store.savePending(next);
+    await store.savePending(next, expectedCurrencyId: 9);
     await expectLater(store.resolveConfirmed(receipt), throwsStateError);
     await expectLater(store.acknowledgeConfirmed(receipt), throwsStateError);
-    expect((await store.readPending(scope))?.encodedPayload,
+    expect((await store.readPending(scope))?.submission.encodedPayload,
         next.encodedPayload);
   });
 }

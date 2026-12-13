@@ -6,6 +6,13 @@ import '../../models/draft_submission.dart';
 import '../../models/draft_receipt.dart';
 import '../../models/sync_snapshot.dart';
 
+class StoredDraftSubmission {
+  const StoredDraftSubmission(this.submission, this.expectedCurrencyId);
+
+  final DraftSubmission submission;
+  final int expectedCurrencyId;
+}
+
 /// One unresolved submission per authenticated operational context.
 /// Pending requests survive ordinary restarts and must not be erased by cart
 /// clearing or logout. The gated rehearsal sender is not wired into the UI.
@@ -29,24 +36,32 @@ class DraftSubmissionStorage {
     return 'odoo.pending_draft.v1.${base64Url.encode(utf8.encode(scope))}';
   }
 
-  /// Refuses to overwrite any unresolved payload, even when the cart changes.
-  /// A failed readback blocks submission; no request should be sent.
-  Future<void> savePending(DraftSubmission submission) => _serialized(() async {
+  /// An existing slot must be reconciled, even if its payload is identical.
+  /// Currency evidence is stored locally, not sent as an extra v1 wire field.
+  Future<void> savePending(DraftSubmission submission, {
+    required int expectedCurrencyId,
+  }) => _serialized(() async {
+        if (expectedCurrencyId <= 0) {
+          throw const FormatException('Invalid expected currency');
+        }
         final key = _key(submission.context);
-        final existing = await storage.read(key: key);
-        if (existing != null && existing != submission.encodedPayload) {
+        if (await storage.read(key: key) != null) {
           throw StateError('An unresolved draft submission already exists');
         }
-        if (existing == null) {
-          await storage.write(key: key, value: submission.encodedPayload);
-        }
-        if (await storage.read(key: key) != submission.encodedPayload) {
+        final encoded = jsonEncode({
+          'storage_state': 'pending',
+          'payload': submission.encodedPayload,
+          'expected_currency_id': expectedCurrencyId,
+        });
+        await storage.write(key: key, value: encoded);
+        if (await storage.read(key: key) != encoded) {
           throw StateError('Draft submission storage verification failed');
         }
       });
 
-  /// Malformed data fails closed and remains available for recovery.
-  Future<DraftSubmission?> readPending(OperationalContext context) =>
+  /// Legacy or malformed slots cannot be safely assigned a currency now.
+  /// They remain intact and block replacement until an explicit recovery policy.
+  Future<StoredDraftSubmission?> readPending(OperationalContext context) =>
       _serialized(() async {
         final encoded = await storage.read(key: _key(context));
         if (encoded == null) return null;
@@ -54,25 +69,25 @@ class DraftSubmissionStorage {
           _restoreConfirmed(context, encoded);
           return null;
         }
-        return DraftSubmission.restore(
-          context: context,
-          encodedPayload: encoded,
-        );
+        return _restorePending(context, encoded);
       });
 
-  /// Replace pending state with a recoverable confirmation in the same slot.
-  /// A crash before successful write leaves the original retry payload; after
-  /// successful write it leaves both payload and receipt. No automatic resend.
   Future<void> resolveConfirmed(DraftReceipt receipt) => _serialized(() async {
         final submission = receipt.submission;
         final key = _key(submission.context);
         final current = await storage.read(key: key);
-        if (current != submission.encodedPayload) {
+        if (current == null || _isConfirmed(current)) {
+          throw StateError('No matching unresolved draft');
+        }
+        final pending = _restorePending(submission.context, current);
+        if (pending.submission.encodedPayload != submission.encodedPayload ||
+            pending.expectedCurrencyId != receipt.currencyId) {
           throw StateError('Receipt does not match the unresolved draft');
         }
         final confirmed = jsonEncode({
           'storage_state': 'confirmed',
           'payload': submission.encodedPayload,
+          'expected_currency_id': pending.expectedCurrencyId,
           'receipt': receipt.toJson(),
         });
         await storage.write(key: key, value: confirmed);
@@ -115,14 +130,31 @@ class DraftSubmissionStorage {
     return value is Map && value['storage_state'] == 'confirmed';
   }
 
-  DraftReceipt _restoreConfirmed(OperationalContext context, String encoded) {
+  StoredDraftSubmission _restorePending(OperationalContext context, String encoded) {
     final value = jsonDecode(encoded);
     if (value is! Map ||
         value.length != 3 ||
+        value['storage_state'] != 'pending' ||
+        value['payload'] is! String ||
+        value['expected_currency_id'] is! int ||
+        (value['expected_currency_id'] as int) <= 0) {
+      throw const FormatException('Invalid or legacy pending draft');
+    }
+    return StoredDraftSubmission(
+      DraftSubmission.restore(context: context, encodedPayload: value['payload'] as String),
+      value['expected_currency_id'] as int,
+    );
+  }
+
+  DraftReceipt _restoreConfirmed(OperationalContext context, String encoded) {
+    final value = jsonDecode(encoded);
+    if (value is! Map ||
+        value.length != 4 ||
         value['storage_state'] != 'confirmed' ||
         value['payload'] is! String ||
         value['receipt'] is! Map ||
-        value['receipt']['currency_id'] is! int) {
+        value['expected_currency_id'] is! int ||
+        (value['expected_currency_id'] as int) <= 0) {
       throw const FormatException('Invalid stored draft confirmation');
     }
     final submission = DraftSubmission.restore(
@@ -132,7 +164,7 @@ class DraftSubmissionStorage {
     return DraftReceipt.verify(
       response: value['receipt'],
       submission: submission,
-      expectedCurrencyId: value['receipt']['currency_id'] as int,
+      expectedCurrencyId: value['expected_currency_id'] as int,
     );
   }
 
