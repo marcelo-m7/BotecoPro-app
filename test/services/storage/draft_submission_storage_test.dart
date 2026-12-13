@@ -97,9 +97,16 @@ void main() {
     );
     await store.resolveConfirmed(receipt);
     expect(await store.readPending(scope), isNull);
+    final restored = await const DraftSubmissionStorage().readConfirmed(scope);
+    expect(restored?.orderId, 12);
+    expect(restored?.submission.encodedPayload, first.encodedPayload);
+    await expectLater(store.savePending(pending(quantity: 2)), throwsStateError);
+    await store.acknowledgeConfirmed(restored!);
+    expect(await store.readConfirmed(scope), isNull);
     final next = pending(quantity: 2);
     await store.savePending(next);
     await expectLater(store.resolveConfirmed(receipt), throwsStateError);
+    await expectLater(store.acknowledgeConfirmed(receipt), throwsStateError);
     expect((await store.readPending(scope))?.encodedPayload,
         next.encodedPayload);
   });

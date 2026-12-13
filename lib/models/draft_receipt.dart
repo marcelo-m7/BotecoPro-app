@@ -19,6 +19,21 @@ class DraftReceipt {
   final double amountTax;
   final bool replayed;
 
+  Map<String, Object?> toJson() => {
+        'version': 1,
+        'order_id': orderId,
+        'order_uuid': submission.payload['order_uuid'],
+        'state': 'draft',
+        'currency_id': currencyId,
+        'amount_total': amountTotal,
+        'amount_tax': amountTax,
+        'line_uuids': [
+          for (final line in submission.payload['lines'] as List)
+            (line as Map)['uuid'],
+        ],
+        'replayed': replayed,
+      };
+
   factory DraftReceipt.verify({
     required Object? response,
     required DraftSubmission submission,
