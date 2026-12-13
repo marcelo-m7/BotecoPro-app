@@ -4,6 +4,10 @@ The `feat/odoo-online-mvp` branch starts from `stable-v0.1.2` and adds a
 read-only native Flutter integration with Odoo Online through the official
 JSON-2 API.
 
+## Odoo 20 compatibility target
+
+The ecosystem targets Odoo Community 20.0 locally and SaaS 20.x for remote fiscal integration. This native app retains the existing JSON-2 transport and read-only MVP; the fiscal server is not a POS endpoint and its credentials must not be stored in Flutter. Real local compatibility is not yet certified. Run the opt-in smoke test only against a disposable Odoo 20 POS instance, not a fiscal production database.
+
 ## Local Odoo connection
 
 Keep credentials in a local, ignored `.env.local` (or the monorepo root file):

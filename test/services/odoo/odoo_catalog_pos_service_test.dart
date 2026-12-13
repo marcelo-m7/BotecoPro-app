@@ -285,7 +285,6 @@ void main() {
                 'user_id': [2, 'Operador'],
                 'currency_id': [6, 'BRL'],
                 'payment_method_ids': [20, 21],
-                'rescue': false,
                 'start_at': '2026-08-10 12:00:00',
                 'stop_at': false,
               },
@@ -298,8 +297,6 @@ void main() {
                 'id': 20,
                 'name': 'Numerário',
                 'active': true,
-                'is_cash_count': true,
-                'split_transactions': false,
                 'sequence': 1,
                 'type': 'cash',
                 'payment_method_type': 'none',
@@ -308,8 +305,6 @@ void main() {
                 'id': 21,
                 'name': 'Cartão',
                 'active': true,
-                'is_cash_count': false,
-                'split_transactions': true,
                 'sequence': 2,
                 'type': 'bank',
                 'payment_method_type': 'terminal',
@@ -352,14 +347,13 @@ void main() {
     expect(profile.paymentMethods, hasLength(2));
     expect(profile.pricelistReadable, isTrue);
     expect(profile.hasOpenedSession, isTrue);
-    expect(profile.paymentMethods.first.isCashCount, isTrue);
+    expect(profile.paymentMethods.first.type, 'cash');
     expect(profile.sessionsReadable, isTrue);
     expect(profile.paymentMethodsReadable, isTrue);
     expect(
       requests['/json/2/pos.session/search_read']?['domain'],
       [
         ['config_id', '=', 1],
-        ['rescue', '=', false],
         [
           'state',
           'in',

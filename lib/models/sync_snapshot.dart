@@ -347,8 +347,6 @@ class SyncSnapshot {
           id: method['id'] as int,
           name: method['name'] as String,
           active: method['active'] as bool,
-          isCashCount: method['isCashCount'] as bool,
-          splitTransactions: method['splitTransactions'] as bool,
           sequence: method['sequence'] as int,
           type: method['type'] as String?,
           paymentMethodType: method['paymentMethodType'] as String?,

@@ -247,7 +247,6 @@ class OdooPosService {
       arguments: {
         'domain': [
           ['config_id', '=', posConfigId],
-          ['rescue', '=', false],
           [
             'state',
             'in',
@@ -262,7 +261,6 @@ class OdooPosService {
           'user_id',
           'currency_id',
           'payment_method_ids',
-          'rescue',
           'start_at',
           'stop_at',
         ],
@@ -276,8 +274,7 @@ class OdooPosService {
     if (rows is! List) return const <PosSessionSummary>[];
     final sessions = rows.whereType<Map>().map((row) {
       final value = Map<String, dynamic>.from(row);
-      if (value['rescue'] == true ||
-          !value.containsKey('state') ||
+      if (!value.containsKey('state') ||
           !value.containsKey('config_id') ||
           !value.containsKey('user_id') ||
           !value.containsKey('currency_id') ||
@@ -308,7 +305,9 @@ class OdooPosService {
             session.id <= 0 ||
             session.configId != posConfigId ||
             session.userId <= 0 ||
-            session.currencyId <= 0)) {
+            session.currencyId <= 0 ||
+            !const {'opening_control', 'opened', 'closing_control'}
+                .contains(session.state))) {
       throw const OdooException(
         kind: OdooErrorKind.unexpected,
         message: 'Odoo devolveu metadados de sessão POS inválidos.',
@@ -331,8 +330,6 @@ class OdooPosService {
           'id',
           'name',
           'active',
-          'is_cash_count',
-          'split_transactions',
           'sequence',
           'type',
           'payment_method_type',
@@ -348,8 +345,8 @@ class OdooPosService {
       if (!value.containsKey('id') ||
           !value.containsKey('name') ||
           !value.containsKey('active') ||
-          !value.containsKey('is_cash_count') ||
-          !value.containsKey('split_transactions') ||
+          odooString(value['type']) == null ||
+          odooString(value['payment_method_type']) == null ||
           !value.containsKey('sequence')) {
         throw const OdooException(
           kind: OdooErrorKind.unexpected,
@@ -360,8 +357,6 @@ class OdooPosService {
         id: odooInt(value['id']) ?? 0,
         name: odooString(value['name']) ?? 'Método de pagamento',
         active: value['active'] != false,
-        isCashCount: value['is_cash_count'] == true,
-        splitTransactions: value['split_transactions'] == true,
         sequence: odooInt(value['sequence']) ?? 0,
         type: odooString(value['type']),
         paymentMethodType: odooString(value['payment_method_type']),
