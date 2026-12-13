@@ -28,8 +28,17 @@ class ConnectionConfig {
   }) {
     final normalized = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
     final uri = Uri.tryParse(normalized);
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
-      throw const FormatException('Use uma URL HTTPS válida do Odoo.');
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.authority.contains('@') ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.path.isNotEmpty ||
+        uri.port <= 0 ||
+        uri.port > 65535) {
+      throw const FormatException('Use uma origem HTTPS do Odoo, sem caminho, credenciais ou parâmetros.');
     }
     if (username.trim().isEmpty) {
       throw const FormatException('Informe o utilizador do Odoo.');

@@ -22,7 +22,7 @@ class OdooClient {
 
   Future<String> getVersion() async {
     try {
-      final response = await _http.get(connection.versionUri).timeout(timeout);
+      final response = await _send('GET', connection.versionUri);
       final body = _decode(response.body);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw OdooException.fromHttp(
@@ -76,13 +76,12 @@ class OdooClient {
     }
 
     try {
-      final response = await _http
-          .post(
-            connection.json2Uri(model, method),
-            headers: headers,
-            body: jsonEncode(arguments),
-          )
-          .timeout(timeout);
+      final response = await _send(
+        'POST',
+        connection.json2Uri(model, method),
+        headers: headers,
+        body: jsonEncode(arguments),
+      );
       final body = _decode(response.body);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw OdooException.fromHttp(
@@ -105,6 +104,29 @@ class OdooClient {
         message: 'Não foi possível comunicar com o Odoo.',
       );
     }
+  }
+
+  Future<http.Response> _send(
+    String method,
+    Uri uri, {
+    Map<String, String> headers = const {},
+    String? body,
+  }) async {
+    final request = http.Request(method, uri)
+      ..followRedirects = false
+      ..headers.addAll(headers);
+    if (body != null) request.body = body;
+    final response = await _http
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(timeout);
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      throw const OdooException(
+        kind: OdooErrorKind.invalidConfiguration,
+        message: 'O servidor redirecionou o pedido. Configure a origem HTTPS final.',
+      );
+    }
+    return response;
   }
 
   dynamic _decode(String raw) {

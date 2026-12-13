@@ -25,6 +25,62 @@ class _FakeClient extends http.BaseClient {
 }
 
 void main() {
+  test('requires an HTTPS origin without embedded credentials or routing', () {
+    for (final url in [
+      'http://example.com',
+      'https://user:password@example.com',
+      'https://@example.com',
+      'https://example.com/odoo',
+      'https://example.com?token=placeholder',
+      'https://example.com#fragment',
+      'https://example.com:0',
+      'https://example.com:65536',
+    ]) {
+      expect(
+        () => ConnectionConfig.fromInput(baseUrl: url, username: 'operator'),
+        throwsFormatException,
+        reason: url,
+      );
+    }
+    expect(
+      ConnectionConfig.fromInput(
+        baseUrl: 'https://localhost:8443/',
+        username: 'operator',
+        database: 'boteco_contract_test',
+      ).baseUrl,
+      'https://localhost:8443',
+    );
+  });
+
+  test('rejects redirects before forwarding credentials or following targets',
+      () async {
+    var count = 0;
+    final fake = _FakeClient((request) async {
+      count++;
+      expect(request.followRedirects, isFalse);
+      return http.Response('', 307, headers: {
+        'location': 'https://untrusted.example.com/',
+      });
+    });
+    final client = OdooClient(
+      connection: ConnectionConfig.fromInput(
+        baseUrl: 'https://odoo.example.com',
+        username: 'operator',
+      ),
+      apiKey: 'unit-test-placeholder',
+      httpClient: fake,
+    );
+    addTearDown(client.close);
+    final rejected = throwsA(isA<OdooException>().having(
+      (error) => error.kind,
+      'kind',
+      OdooErrorKind.invalidConfiguration,
+    ));
+    await expectLater(client.getVersion(), rejected);
+    await expectLater(client.call('res.users', 'context_get'), rejected);
+    expect(count, 2);
+  });
+
   test('isolates local operational data by optional Odoo database', () {
     final withoutDatabase = ConnectionConfig.fromInput(
       baseUrl: 'https://odoo.example.com/',
@@ -67,6 +123,7 @@ void main() {
 
     await client.call('res.users', 'context_get');
 
+    expect(request.followRedirects, isFalse);
     expect(request.url.path, '/json/2/res.users/context_get');
     expect(request.headers['Authorization'], 'bearer unit-test-placeholder');
     expect(request.headers['X-Odoo-Database'], 'bar_do_jonas');
