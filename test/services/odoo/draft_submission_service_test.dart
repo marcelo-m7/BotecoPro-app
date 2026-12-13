@@ -72,9 +72,16 @@ http.Response receipt({bool replayed = false, int currency = currencyId}) =>
       'replayed': replayed,
     }), 200);
 
+http.Response matched({int currency = currencyId}) => http.Response(jsonEncode({
+  'version': 1,
+  'status': 'matched',
+  'receipt': jsonDecode(receipt(replayed: true, currency: currency).body),
+}), 200);
+
 DraftSubmissionService service(
   Future<http.Response> Function(http.Request) handler, {
   bool enabled = true,
+  bool reconciling = false,
   int actor = 3,
   String database = 'one',
   DraftSubmissionStorage storage = store,
@@ -91,7 +98,9 @@ DraftSubmissionService service(
       if (request.url.path == '/json/2/res.users/context_get') {
         return http.Response(jsonEncode({'uid': actor}), 200);
       }
-      expect(request.url.path, '/json/2/pos.order/boteco_create_draft');
+      expect(request.url.path, reconciling
+          ? '/json/2/pos.order/boteco_reconcile_draft'
+          : '/json/2/pos.order/boteco_create_draft');
       expect(request.method, 'POST');
       expect(request.followRedirects, isFalse);
       return handler(request as http.Request);
@@ -111,7 +120,7 @@ Future<DraftReceipt> submit(DraftSubmissionService sender) => sender.submit(
       expectedCurrencyId: currencyId,
     );
 
-Future<DraftReceipt?> retry(DraftSubmissionService sender) => sender.retryPending(
+Future<DraftRecovery> recover(DraftSubmissionService sender) => sender.reconcilePending(
       currentContext: scope,
       expectedCurrencyId: currencyId,
     );
@@ -122,7 +131,7 @@ Matcher failure(DraftFailureKind kind) => throwsA(
 
 class _FailingSave extends DraftSubmissionStorage {
   @override
-  Future<void> savePending(DraftSubmission submission) async {
+  Future<void> savePending(DraftSubmission submission, {required int expectedCurrencyId}) async {
     throw StateError('Simulated storage failure');
   }
 }
@@ -158,25 +167,25 @@ void main() {
     expect(await store.readPending(scope), isNull);
   });
 
-  test('retry without pending state sends nothing', () async {
+  test('recovery without pending state sends nothing', () async {
     final sender = service((_) async => throw StateError('Unexpected write'));
-    expect(await retry(sender), isNull);
+    expect((await recover(sender)).status, DraftRecoveryStatus.noPending);
   });
 
   test('a different pending payload cannot be replaced or transmitted', () async {
     final original = pending(quantity: 2);
-    await store.savePending(original);
+    await store.savePending(original, expectedCurrencyId: currencyId);
     final sender = service((_) async => throw StateError('Unexpected write'));
     await expectLater(submit(sender), throwsStateError);
-    expect((await store.readPending(scope))?.encodedPayload,
+    expect((await store.readPending(scope))?.submission.encodedPayload,
         original.encodedPayload);
   });
 
-  test('lost response retries the exact stored payload; receipt is retained',
+  test('lost response reconciles the exact stored payload; receipt is retained',
       () async {
     String? originalWire;
     final original = service((request) async {
-      expect((await store.readPending(scope))?.encodedPayload,
+      expect((await store.readPending(scope))?.submission.encodedPayload,
           pending().encodedPayload);
       originalWire = request.body;
       expect(jsonDecode(request.body), {'payload': pending().payload});
@@ -188,14 +197,17 @@ void main() {
     final restarted = service((request) async {
       calls++;
       expect(request.body, originalWire);
-      return receipt(replayed: true);
-    });
-    final result = await retry(restarted);
-    expect(result?.orderId, 12);
-    expect(result?.replayed, isTrue);
+      return matched();
+    }, reconciling: true);
+    final result = await recover(restarted);
+    expect(result.status, DraftRecoveryStatus.confirmed);
+    expect(result.receipt?.orderId, 12);
+    expect(result.receipt?.replayed, isTrue);
     expect(await store.readPending(scope), isNull);
     expect((await store.readConfirmed(scope))?.orderId, 12);
-    expect((await retry(restarted))?.orderId, 12);
+    final historical = await recover(restarted);
+    expect(historical.status, DraftRecoveryStatus.alreadyConfirmed);
+    expect(historical.receipt?.orderId, 12);
     expect(calls, 1);
   });
 
@@ -209,9 +221,10 @@ void main() {
       (receipt(currency: 10), DraftFailureKind.uncertain),
       (http.Response('{}', 200), DraftFailureKind.uncertain),
     ]) {
+      FlutterSecureStorage.setMockInitialValues({});
       final sender = service((_) async => response);
       await expectLater(submit(sender), failure(kind));
-      expect((await store.readPending(scope))?.encodedPayload,
+      expect((await store.readPending(scope))?.submission.encodedPayload,
           pending().encodedPayload);
       expect(await store.readConfirmed(scope), isNull);
     }
@@ -220,10 +233,10 @@ void main() {
   test('failure persisting receipt never discards pending request', () async {
     final sender = service((_) async => receipt(), storage: _FailingConfirm());
     await expectLater(submit(sender), failure(DraftFailureKind.uncertain));
-    expect((await store.readPending(scope))?.encodedPayload,
+    expect((await store.readPending(scope))?.submission.encodedPayload,
         pending().encodedPayload);
-    final recovered = await retry(service((_) async => receipt(replayed: true)));
-    expect(recovered?.replayed, isTrue);
+    final recovered = await recover(service((_) async => matched(), reconciling: true));
+    expect(recovered.receipt?.replayed, isTrue);
   });
 
   test('two service instances cannot transmit competing requests in one scope',
@@ -251,6 +264,51 @@ void main() {
       release.complete();
     }
     expect((await inFlight).orderId, 12);
-    expect((await retry(second))?.orderId, 12);
+    expect((await recover(second)).receipt?.orderId, 12);
   });
+
+  test('changed or unresolved recovery preserves pending and never creates', () async {
+    await store.savePending(pending(), expectedCurrencyId: currencyId);
+    for (final (wire, expected) in [
+      ('changed_or_closed', DraftRecoveryStatus.changedOrClosed),
+      ('unresolved', DraftRecoveryStatus.unresolved),
+    ]) {
+      final sender = service((request) async {
+        expect(jsonDecode(request.body), {'payload': pending().payload});
+        return http.Response(jsonEncode({'version': 1, 'status': wire}), 200);
+      }, reconciling: true);
+      expect((await recover(sender)).status, expected);
+      expect((await store.readPending(scope))?.submission.encodedPayload,
+          pending().encodedPayload);
+    }
+    await expectLater(submit(service((_) async => throw StateError('Unexpected write'))),
+        throwsStateError);
+  });
+
+  test('changed expected currency blocks recovery and invalid receipt is retained', () async {
+    await store.savePending(pending(), expectedCurrencyId: currencyId);
+    final sender = service((_) async => throw StateError('Unexpected network'),
+        reconciling: true);
+    await expectLater(sender.reconcilePending(currentContext: scope,
+        expectedCurrencyId: 10), failure(DraftFailureKind.blocked));
+    final wrongCurrency = service((_) async => matched(currency: 10), reconciling: true);
+    await expectLater(recover(wrongCurrency), failure(DraftFailureKind.uncertain));
+    expect((await store.readPending(scope))?.expectedCurrencyId, currencyId);
+    expect(await store.readConfirmed(scope), isNull);
+  });
+  test('malformed reconciliation cannot acknowledge a pending order', () async {
+    await store.savePending(pending(), expectedCurrencyId: currencyId);
+    for (final body in [
+      '{"version":1,"status":"unresolved","receipt":{}}',
+      '{"version":1,"status":"unknown"}',
+      '{"version":2,"status":"unresolved"}',
+      '{"version":1,"status":"matched","receipt":{}}',
+    ]) {
+      final sender = service((_) async => http.Response(body, 200), reconciling: true);
+      await expectLater(recover(sender), failure(DraftFailureKind.uncertain));
+      expect(await store.readPending(scope), isNotNull);
+      expect(await store.readConfirmed(scope), isNull);
+    }
+  });
+
 }

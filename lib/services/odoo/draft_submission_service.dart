@@ -19,7 +19,16 @@ class DraftSubmissionFailure implements Exception {
   String toString() => 'Draft submission: ${kind.name}';
 }
 
-/// Create-only transport, deliberately not wired into the app runtime or UI.
+enum DraftRecoveryStatus { noPending, alreadyConfirmed, confirmed, changedOrClosed, unresolved }
+
+class DraftRecovery {
+  const DraftRecovery(this.status, {this.receipt});
+
+  final DraftRecoveryStatus status;
+  final DraftReceipt? receipt;
+}
+
+/// Create and read-only recovery transport, not wired into runtime or UI.
 /// A future caller must obtain live operational preflight evidence before
 /// enabling this rehearsal service. Odoo remains the authorization authority.
 class DraftSubmissionService {
@@ -34,8 +43,8 @@ class DraftSubmissionService {
   final bool enabledForRehearsal;
   static final _activeScopes = <String>{};
 
-  /// Persist and submit a new immutable request. A confirmed or different
-  /// pending request must be resolved separately, never replaced by this call.
+  /// Persist and submit a new immutable request. Any existing slot must be
+  /// resolved separately, never sent or replaced by this call.
   Future<DraftReceipt> submit({
     required OperationalContext currentContext,
     required DraftSubmission submission,
@@ -46,14 +55,13 @@ class DraftSubmissionService {
           throw const DraftSubmissionFailure(DraftFailureKind.blocked);
         }
         await _verifyActor(currentContext);
-        await storage.savePending(submission);
+        await storage.savePending(submission, expectedCurrencyId: expectedCurrencyId);
         return _send(submission, expectedCurrencyId);
       });
 
-  /// Explicit recovery, including after app restart or loss of the response.
-  /// Never reconstructs the request, never starts a new order. A locally
-  /// confirmed receipt is returned without another create call.
-  Future<DraftReceipt?> retryPending({
+  /// Only the read-only reconciliation route may recover an uncertain request.
+  /// An unresolved response is not evidence that creating again is safe.
+  Future<DraftRecovery> reconcilePending({
     required OperationalContext currentContext,
     required int expectedCurrencyId,
   }) =>
@@ -63,12 +71,42 @@ class DraftSubmissionService {
           if (confirmed.currencyId != expectedCurrencyId) {
             throw const DraftSubmissionFailure(DraftFailureKind.blocked);
           }
-          return confirmed;
+          // Historical local acknowledgement, not a fresh remote state assertion.
+          return DraftRecovery(DraftRecoveryStatus.alreadyConfirmed, receipt: confirmed);
         }
         final pending = await storage.readPending(currentContext);
-        if (pending == null) return null;
+        if (pending == null) {
+          return const DraftRecovery(DraftRecoveryStatus.noPending);
+        }
+        if (pending.expectedCurrencyId != expectedCurrencyId) {
+          throw const DraftSubmissionFailure(DraftFailureKind.blocked);
+        }
         await _verifyActor(currentContext);
-        return _send(pending, expectedCurrencyId);
+        final Object? response;
+        try {
+          response = await client.call('pos.order', 'boteco_reconcile_draft',
+              arguments: {'payload': pending.submission.payload});
+        } on OdooException catch (error) {
+          throw _classify(error);
+        }
+        if (response is! Map ||
+            response['version'] is! int || response['version'] != 1) {
+          throw const DraftSubmissionFailure(DraftFailureKind.uncertain);
+        }
+        final status = response['status'];
+        if (response.length == 2 && status == 'changed_or_closed') {
+          return const DraftRecovery(DraftRecoveryStatus.changedOrClosed);
+        }
+        if (response.length == 2 && status == 'unresolved') {
+          return const DraftRecovery(DraftRecoveryStatus.unresolved);
+        }
+        if (response.length != 3 || status != 'matched' ||
+            response['receipt'] is! Map || response['receipt']['replayed'] != true) {
+          throw const DraftSubmissionFailure(DraftFailureKind.uncertain);
+        }
+        final receipt = await _confirm(response['receipt'],
+            pending.submission, pending.expectedCurrencyId);
+        return DraftRecovery(DraftRecoveryStatus.confirmed, receipt: receipt);
       });
 
   Future<T> _exclusive<T>(OperationalContext context, int currencyId,
@@ -117,6 +155,11 @@ class DraftSubmissionService {
       // previous attempt may already have committed before losing its reply.
       throw _classify(error);
     }
+    return _confirm(response, submission, expectedCurrencyId);
+  }
+
+  Future<DraftReceipt> _confirm(Object? response, DraftSubmission submission,
+      int expectedCurrencyId) async {
     final DraftReceipt receipt;
     try {
       receipt = DraftReceipt.verify(
