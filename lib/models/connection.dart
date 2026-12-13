@@ -32,7 +32,7 @@ class ConnectionConfig {
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
-        uri.authority.contains('@') ||
+        normalized.contains('@') ||
         uri.hasQuery ||
         uri.hasFragment ||
         uri.path.isNotEmpty ||
